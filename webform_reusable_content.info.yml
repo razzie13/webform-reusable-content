@@ -1,0 +1,7 @@
+name: 'Webform Reusable Content'
+type: module
+description: 'Provides reusable content webform elements with centralized content management. Each configured item appears as a separate element in the webform builder.'
+package: 'Webform'
+core_version_requirement: ^10 || ^11
+dependencies:
+  - webform:webform

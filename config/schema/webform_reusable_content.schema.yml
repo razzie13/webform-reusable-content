@@ -1,0 +1,10 @@
+webform_reusable_content.settings:
+  type: config_object
+  label: 'Webform Reusable Content settings'
+  mapping:
+    next_id:
+      type: integer
+      label: 'Next item ID counter'
+    items:
+      type: ignore
+      label: 'Reusable content items'

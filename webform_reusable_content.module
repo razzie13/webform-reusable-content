@@ -1,0 +1,194 @@
+<?php
+
+/**
+ * @file
+ * Webform Reusable Content module.
+ */
+
+/**
+ * Implements hook_form_FORM_ID_alter() for webform_admin_config_forms_form.
+ */
+function webform_reusable_content_form_webform_admin_config_forms_form_alter(array &$form, \Drupal\Core\Form\FormStateInterface $form_state) {
+  $config = \Drupal::config('webform_reusable_content.settings');
+  $items = $config->get('items') ?? [];
+
+  // Determine how many new item slots to show.
+  $new_item_count = $form_state->get('reusable_content_new_count');
+  if ($new_item_count === NULL) {
+    $new_item_count = 1;
+    $form_state->set('reusable_content_new_count', $new_item_count);
+  }
+
+  $form['reusable_content_settings'] = [
+    '#type' => 'details',
+    '#title' => t('Reusable content settings'),
+    '#open' => FALSE,
+    '#tree' => TRUE,
+  ];
+
+  $form['reusable_content_settings']['items_wrapper'] = [
+    '#type' => 'container',
+    '#attributes' => ['id' => 'reusable-content-items-wrapper'],
+    '#tree' => TRUE,
+  ];
+
+  // Existing items.
+  foreach ($items as $id => $item) {
+    $form['reusable_content_settings']['items_wrapper'][$id] = [
+      '#type' => 'details',
+      '#title' => !empty($item['title']) ? $item['title'] : t('Untitled item'),
+      '#open' => FALSE,
+    ];
+
+    $form['reusable_content_settings']['items_wrapper'][$id]['title'] = [
+      '#type' => 'textfield',
+      '#title' => t('Title'),
+      '#default_value' => $item['title'] ?? '',
+      '#description' => t('The title shown in the webform element picker under "Reusable content".'),
+    ];
+
+    $form['reusable_content_settings']['items_wrapper'][$id]['content'] = [
+      '#type' => 'text_format',
+      '#title' => t('Content'),
+      '#default_value' => $item['content']['value'] ?? '',
+      '#format' => $item['content']['format'] ?? 'basic_html',
+    ];
+
+    $form['reusable_content_settings']['items_wrapper'][$id]['remove'] = [
+      '#type' => 'checkbox',
+      '#title' => t('Remove this item'),
+    ];
+  }
+
+  // New item slots.
+  for ($i = 0; $i < $new_item_count; $i++) {
+    $new_key = 'new_' . $i;
+    $form['reusable_content_settings']['items_wrapper'][$new_key] = [
+      '#type' => 'details',
+      '#title' => t('New item'),
+      '#open' => TRUE,
+    ];
+
+    $form['reusable_content_settings']['items_wrapper'][$new_key]['title'] = [
+      '#type' => 'textfield',
+      '#title' => t('Title'),
+      '#default_value' => '',
+      '#description' => t('Enter a title to create a new reusable content item.'),
+    ];
+
+    $form['reusable_content_settings']['items_wrapper'][$new_key]['content'] = [
+      '#type' => 'text_format',
+      '#title' => t('Content'),
+      '#default_value' => '',
+      '#format' => 'basic_html',
+    ];
+  }
+
+  $form['reusable_content_settings']['add_more'] = [
+    '#type' => 'submit',
+    '#value' => t('Add another item'),
+    '#submit' => ['webform_reusable_content_add_more_submit'],
+    '#ajax' => [
+      'callback' => 'webform_reusable_content_ajax_callback',
+      'wrapper' => 'reusable-content-items-wrapper',
+    ],
+    '#limit_validation_errors' => [],
+  ];
+
+  $form['#validate'][] = 'webform_reusable_content_config_form_validate';
+  $form['#submit'][] = 'webform_reusable_content_config_form_submit';
+}
+
+/**
+ * Validation handler: ensures title and content are both filled or both empty.
+ */
+function webform_reusable_content_config_form_validate(array &$form, \Drupal\Core\Form\FormStateInterface $form_state) {
+  $values = $form_state->getValue('reusable_content_settings');
+  if (empty($values['items_wrapper'])) {
+    return;
+  }
+
+  foreach ($values['items_wrapper'] as $id => $item_values) {
+    // Skip items marked for removal.
+    if (!empty($item_values['remove'])) {
+      continue;
+    }
+
+    $has_title = !empty(trim($item_values['title'] ?? ''));
+    $has_content = !empty(trim($item_values['content']['value'] ?? ''));
+
+    if ($has_title && !$has_content) {
+      $form_state->setErrorByName(
+        "reusable_content_settings][items_wrapper][$id][content",
+        t('The content field is required when a title is provided for "@title". Please either add content or clear the title field.', ['@title' => $item_values['title']])
+      );
+    }
+    elseif (!$has_title && $has_content) {
+      $form_state->setErrorByName(
+        "reusable_content_settings][items_wrapper][$id][title",
+        t('The title field is required when content is provided. Please either add a title or clear the content field.')
+      );
+    }
+  }
+}
+
+/**
+ * AJAX callback: returns the updated items wrapper.
+ */
+function webform_reusable_content_ajax_callback(array &$form, \Drupal\Core\Form\FormStateInterface $form_state) {
+  return $form['reusable_content_settings']['items_wrapper'];
+}
+
+/**
+ * Submit handler for the "Add another item" button.
+ */
+function webform_reusable_content_add_more_submit(array &$form, \Drupal\Core\Form\FormStateInterface $form_state) {
+  $count = $form_state->get('reusable_content_new_count') ?? 1;
+  $form_state->set('reusable_content_new_count', $count + 1);
+  $form_state->setRebuild();
+}
+
+/**
+ * Custom submit handler for saving reusable content items.
+ */
+function webform_reusable_content_config_form_submit(array &$form, \Drupal\Core\Form\FormStateInterface $form_state) {
+  $values = $form_state->getValue('reusable_content_settings');
+  $config = \Drupal::configFactory()->getEditable('webform_reusable_content.settings');
+  $next_id = $config->get('next_id') ?? 1;
+
+  $updated_items = [];
+
+  if (!empty($values['items_wrapper'])) {
+    foreach ($values['items_wrapper'] as $id => $item_values) {
+      // Skip items marked for removal or with empty titles.
+      if (!empty($item_values['remove']) || empty(trim($item_values['title']))) {
+        continue;
+      }
+
+      // Determine the key: keep existing IDs, assign new ones for new items.
+      if (strpos($id, 'new_') === 0) {
+        $key = 'item_' . $next_id;
+        $next_id++;
+      }
+      else {
+        $key = $id;
+      }
+
+      $updated_items[$key] = [
+        'title' => $item_values['title'],
+        'content' => [
+          'value' => $item_values['content']['value'],
+          'format' => $item_values['content']['format'],
+        ],
+      ];
+    }
+  }
+
+  $config
+    ->set('items', $updated_items)
+    ->set('next_id', $next_id)
+    ->save();
+
+  // Clear plugin caches so webform element derivatives update.
+  \Drupal::service('plugin.manager.webform.element')->clearCachedDefinitions();
+}
